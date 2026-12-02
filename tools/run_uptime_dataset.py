@@ -57,11 +57,40 @@ def make_dataset(source, root, run):
     return dest
 
 
+def attach_alarm_window(obj, ref, csn):
+    """Copy the archived per-CSN window at its original object path."""
+    def locations(node, path=()):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "alarm_window":
+                    yield path, value
+                else:
+                    yield from locations(value, (*path, key))
+
+    def alarm_time(item):
+        return item.get("alarm_time") or item["semantic_labels"].get("alarm_time")
+
+    timestamp = alarm_time(obj)
+    if not timestamp or str(timestamp) != str(alarm_time(ref)):
+        raise ValueError(f"{csn} 告警时间缺失或与窗口来源不一致")
+    windows = list(locations(ref))
+    if not windows:
+        raise ValueError(f"{csn} 存档 offline_coop 输入缺少 alarm_window")
+    for path, window in windows:
+        target = obj
+        for key in path:
+            target = target.setdefault(key, {})
+        if window is None or ("alarm_window" in target and target["alarm_window"] != window):
+            raise ValueError(f"{csn} 窗口为空或冲突：{path}")
+        target["alarm_window"] = window
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("/home/sbp/SIG27"))
     parser.add_argument("--labels", type=Path)
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--offline-coop-only", action="store_true", help="仅运行设备掉线合作模式")
     args = parser.parse_args()
     root = args.root.resolve()
     source = args.labels or root / "archive/datasets/RCA_Labels"
@@ -86,11 +115,15 @@ def main():
     for cat in CATEGORIES:
         for mode in (("tree", "competition", "cooperation") if cat == CATEGORIES[-1] else ("tree",)):
             coop = mode == "cooperation"
+            if args.offline_coop_only and not coop:
+                continue
             refs = data_files((r1/"inputs/offline_coop" if coop else base/"inputs")/cat, "label")
             folder = run/"inputs"/mode/cat
             for csn, (idx, path) in data_files(dataset/cat, "label").items():
                 obj = read(path)
                 ref = read(refs[csn][1])
+                if coop:
+                    attach_alarm_window(obj, ref, csn)
                 # Reuse scoring labels and procedure/candidate configuration only.
                 for level, target in [(ref, obj), (ref["semantic_labels"], obj["semantic_labels"])]:
                     for key in ("root_cause", "root_cause_candidates", "sop"):
@@ -126,6 +159,7 @@ def main():
                 for row in data["metrics"]:
                     if (row["category"] == cat and row["method"] == mode and
                         row["evaluated_count"] == row["selected_count"] == 150 and
+                        row["failed_count"] < 150 and
                         data["splits"][cat]["test_indices"] == list(range(50,200))):
                         rows.append(row)
             print(cat, mode, "退出码", rc, report, flush=True)
