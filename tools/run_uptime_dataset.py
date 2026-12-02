@@ -136,15 +136,17 @@ def main():
             if args.offline_coop_only and not coop:
                 continue
             refs = data_files((r1/"inputs/offline_coop" if coop else base/"inputs")/cat, "label")
+            windows = [(50, 38), (88, 38), (126, 37), (163, 37)] if args.offline_coop_only else [(50, 150)]
+            test_indices = {i for start, count in windows for i in range(start, start + count)}
             folder = run/"inputs"/mode/cat
             for csn, (idx, path) in data_files(dataset/cat, "label").items():
                 obj = read(path)
                 ref = read(refs[csn][1])
-                if coop:
+                if coop and idx in test_indices:
                     try:
                         window_audit[csn] = attach_alarm_window(obj, ref, csn)
                     except ValueError as exc:
-                        window_errors.append(str(exc))
+                        window_errors.append(f"index={idx} {exc}")
                         continue
                 # Reuse scoring labels and procedure/candidate configuration only.
                 for level, target in [(ref, obj), (ref["semantic_labels"], obj["semantic_labels"])]:
@@ -155,7 +157,6 @@ def main():
                 save(folder/path.name, obj)
             entry = runtime/"worker.py" if coop else repo/"run_tree_agent_evaluation.py"
             out = run/"results"/cat/mode
-            windows = [(50, 38), (88, 38), (126, 37), (163, 37)] if args.offline_coop_only else [(50, 150)]
             for part, (start, count) in enumerate(windows):
                 dest = out/f"part_{part}" if args.offline_coop_only else out
                 cmd = [sys.executable, "-u", str(entry), "--dataset-root", str(folder),
@@ -168,6 +169,7 @@ def main():
     if window_errors:
         raise SystemExit(f"{len(window_errors)} 条窗口校验失败，详见 {run}/window_audit.json\n"
                          + "\n".join(window_errors[:5]))
+    print(f"设备掉线 cooperation 已匹配 {len(window_audit)} 条测试窗口", flush=True)
     if args.prepare_only:
         return
 
