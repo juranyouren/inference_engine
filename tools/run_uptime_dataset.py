@@ -1,6 +1,7 @@
 """Run the SIG27 RCA_Labels experiment with manual sys_running_time."""
 import argparse
 import csv
+from decimal import Decimal, InvalidOperation
 import json
 import os
 import shutil
@@ -67,12 +68,26 @@ def attach_alarm_window(obj, ref, csn):
                 else:
                     yield from locations(value, (*path, key))
 
-    def alarm_time(item):
-        return item.get("alarm_time") or item["semantic_labels"].get("alarm_time")
+    def normalized(value):
+        raw = str(value).strip()
+        try:
+            number = Decimal(raw)
+        except InvalidOperation:
+            return raw
+        if number.is_finite() and Decimal("1e9") <= number < Decimal("1e10"):
+            return number * 1000  # Contemporary Unix timestamp in seconds.
+        return number
 
-    timestamp = alarm_time(obj)
-    if not timestamp or str(timestamp) != str(alarm_time(ref)):
-        raise ValueError(f"{csn} 告警时间缺失或与窗口来源不一致")
+    audit = {}
+    times = set()
+    for name, item in (("Dataset", obj), ("offline_coop", ref)):
+        raw = [item.get("alarm_time"), item["semantic_labels"].get("alarm_time")]
+        audit[name] = raw
+        for value in raw:
+            if value is not None and str(value).strip():
+                times.add(normalized(value))
+    if len(times) > 1:
+        raise ValueError(f"{csn} 告警时间冲突（依次为顶层、语义标签）：{audit}")
     windows = list(locations(ref))
     if not windows:
         raise ValueError(f"{csn} 存档 offline_coop 输入缺少 alarm_window")
@@ -83,6 +98,7 @@ def attach_alarm_window(obj, ref, csn):
         if window is None or ("alarm_window" in target and target["alarm_window"] != window):
             raise ValueError(f"{csn} 窗口为空或冲突：{path}")
         target["alarm_window"] = window
+    return audit
 
 
 def main():
@@ -112,6 +128,8 @@ def main():
         shutil.copyfile(weekend/name, runtime/name)
     save(runtime/"config.json", {"REPO":str(repo), "R1":str(r1)})
     jobs = []
+    window_audit = {}
+    window_errors = []
     for cat in CATEGORIES:
         for mode in (("tree", "competition", "cooperation") if cat == CATEGORIES[-1] else ("tree",)):
             coop = mode == "cooperation"
@@ -123,7 +141,11 @@ def main():
                 obj = read(path)
                 ref = read(refs[csn][1])
                 if coop:
-                    attach_alarm_window(obj, ref, csn)
+                    try:
+                        window_audit[csn] = attach_alarm_window(obj, ref, csn)
+                    except ValueError as exc:
+                        window_errors.append(str(exc))
+                        continue
                 # Reuse scoring labels and procedure/candidate configuration only.
                 for level, target in [(ref, obj), (ref["semantic_labels"], obj["semantic_labels"])]:
                     for key in ("root_cause", "root_cause_candidates", "sop"):
@@ -142,6 +164,10 @@ def main():
                 cmd += (["--cooperation-template", str(repo/"llm_interfaces/semantic_labels_template.json")]
                         if coop else ["--import-top-level-sop"])
                 jobs.append((cat, mode, dest, cmd, start, count))
+    save(run/"window_audit.json", {"matched": window_audit, "errors": window_errors})
+    if window_errors:
+        raise SystemExit(f"{len(window_errors)} 条窗口校验失败，详见 {run}/window_audit.json\n"
+                         + "\n".join(window_errors[:5]))
     if args.prepare_only:
         return
 
