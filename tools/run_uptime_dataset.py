@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import mkdtemp, TemporaryDirectory
 
 from organize_sig27 import BASELINE, data_files, indexed_payload
-from replay_sig27 import WEEKEND, read
+from replay_sig27 import SCORES, WEEKEND, measures, read
 
 CATEGORIES = ("BGP邻接状态改变", "入方向带宽利用率过高", "接口状态DOWN", "网络设备掉线")
 FIELD = "sys_running_time"
@@ -133,18 +133,23 @@ def main():
                 save(folder/path.name, obj)
             entry = runtime/"worker.py" if coop else repo/"run_tree_agent_evaluation.py"
             out = run/"results"/cat/mode
-            cmd = [sys.executable, "-u", str(entry), "--dataset-root", str(folder),
-                   "--output-dir", str(out), "--mode", mode, "--train-count", "50", "--test-count", "150"]
-            cmd += (["--cooperation-template", str(repo/"llm_interfaces/semantic_labels_template.json")]
-                    if coop else ["--import-top-level-sop"])
-            jobs.append((cat, mode, out, cmd))
+            windows = [(50, 38), (88, 38), (126, 37), (163, 37)] if args.offline_coop_only else [(50, 150)]
+            for part, (start, count) in enumerate(windows):
+                dest = out/f"part_{part}" if args.offline_coop_only else out
+                cmd = [sys.executable, "-u", str(entry), "--dataset-root", str(folder),
+                       "--output-dir", str(dest), "--mode", mode, "--train-count", str(start),
+                       "--test-count", str(count)]
+                cmd += (["--cooperation-template", str(repo/"llm_interfaces/semantic_labels_template.json")]
+                        if coop else ["--import-top-level-sop"])
+                jobs.append((cat, mode, dest, cmd, start, count))
     if args.prepare_only:
         return
 
     def lane(pair_jobs):
         pair, tasks = pair_jobs
         rows = []
-        for cat, mode, out, cmd in tasks:
+        for cat, mode, out, cmd, start, count in tasks:
+            print(f"{out.name} 卡 {pair} 测试索引 {start}–{start+count-1}", flush=True)
             out.mkdir(parents=True)
             env = dict(os.environ, REPO=str(repo), R1=str(r1), BASE=str(base), CATEGORY=cat,
                        MODE=mode, JOB="offline_coop" if mode == "cooperation" else "",
@@ -158,9 +163,9 @@ def main():
                 data = read(report)
                 for row in data["metrics"]:
                     if (row["category"] == cat and row["method"] == mode and
-                        row["evaluated_count"] == row["selected_count"] == 150 and
-                        row["failed_count"] < 150 and
-                        data["splits"][cat]["test_indices"] == list(range(50,200))):
+                        row["evaluated_count"] == row["selected_count"] == count and
+                        row["failed_count"] < count and
+                        data["splits"][cat]["test_indices"] == list(range(start, start+count))):
                         rows.append(row)
             print(cat, mode, "退出码", rc, report, flush=True)
         return rows
@@ -168,13 +173,18 @@ def main():
     pairs = ("0,1", "2,3", "4,5", "6,7")
     with ThreadPoolExecutor(4) as pool:
         rows = [r for group in pool.map(lane, [(p,jobs[i::4]) for i,p in enumerate(pairs)]) for r in group]
+    if len(rows) != len(jobs):
+        raise SystemExit(f"完整报告 {len(rows)}/{len(jobs)}，请查看各任务 run.log")
+    if args.offline_coop_only:
+        failures, *scores = measures(rows)
+        rows = [dict(category=CATEGORIES[-1], method="cooperation", evaluated_count=150,
+                     failed_count=failures, **dict(zip(SCORES, scores)))]
     fields = ["category","method","evaluated_count","failed_count","top1","top3","top5","mrr"]
     with (run/"summary.csv").open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
-    if len(rows) != len(jobs):
-        raise SystemExit(f"完整报告 {len(rows)}/{len(jobs)}，请查看各任务 run.log")
+
 
 
 if __name__ == "__main__":
