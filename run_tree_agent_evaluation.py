@@ -212,6 +212,12 @@ def _run_tree_stage(scenario, args, engine, selection_root, train_indices,
             "feature_catalog": catalog,
             "template_path": template.get("_template_path"),
         }, str(stage_dir / "selector" / "source.json"))
+    elif args.selection_source == "rounds":
+        source = selection_root / safe_category_name(scenario["name"]) / tag
+        split = load_json(str(source / "selector" / "source.json"))
+        if split["train_indices"] != train_indices or split["test_indices"] != test_indices:
+            raise ValueError(f"人工 selection 切分不一致：{source}")
+        selection = load_json(str(source / "selection.json"))
     else:
         selection = bind_training_selection(load_selection(scenario, str(selection_root)), catalog)
     save_json(selection, str(stage_dir / "selection.json"))
@@ -257,13 +263,13 @@ def run_tree(
         reader = IndexedCaseReader(scenario["data_dir"], scenario["alarm_type"])
         category_output = output_dir / safe_category_name(scenario["name"])
         started = time.perf_counter()
-        stage_size = args.tree_block_size if args.selection_source == "selector" else len(test_indices)
+        stage_size = args.tree_block_size if args.selection_source != "file" else len(test_indices)
         stages = []
         results = []
         history = list(train_indices)
         for number, block in enumerate(iter_batches(test_indices, stage_size), start=1):
-            tag = f"round_{number:02d}" if args.selection_source == "selector" else "fixed_split"
-            stage_dir = category_output / tag if args.selection_source == "selector" else category_output
+            tag = f"round_{number:02d}" if args.selection_source != "file" else "fixed_split"
+            stage_dir = category_output / tag if args.selection_source != "file" else category_output
             payload = _run_tree_stage(
                 scenario, args, engine, selection_root, history,
                 block, reader, stage_dir, tag,
@@ -272,7 +278,7 @@ def run_tree(
             stages.append({"round": number, "train_indices": history, "test_indices": block,
                            "output_dir": str(stage_dir)})
             history = history + block
-        if args.selection_source == "selector":
+        if args.selection_source != "file":
             labeled = [r for r in results if r.get("groundtruth")]
             correct = sum(r.get("rank") == 1 for r in labeled)
             save_infer_outputs({
@@ -409,11 +415,11 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
         "dataset_root": str(args.dataset_root.resolve()),
         "train_count": args.train_count,
         "test_count": args.test_count,
-        "tree_block_size": args.tree_block_size if args.selection_source == "selector" else None,
+        "tree_block_size": args.tree_block_size if args.selection_source != "file" else None,
         "selection_source": args.selection_source,
         "selection_path": (
             str(args.selection_path.resolve())
-            if args.selection_source == "file" and args.selection_path else None
+            if args.selection_path else None
         ),
         "import_top_level_sop": args.import_top_level_sop,
         "splits": split_info,
@@ -453,7 +459,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--test-count", type=int, default=150)
     parser.add_argument("--tree-block-size", type=int, default=50,
                         help="Selector 每轮预测条数，默认 50；轮末样本加入下一轮训练集")
-    parser.add_argument("--selection-source", choices=("selector", "file"), default="selector",
+    parser.add_argument("--selection-source", choices=("selector", "file", "rounds"), default="selector",
                         help="默认 selector 每次重新生成 Tree 特征配置，file 读取已有配置")
     parser.add_argument("--selection-path", type=Path,
                         help="selection-source=file 时的 selection.json 或包含各类配置的目录")

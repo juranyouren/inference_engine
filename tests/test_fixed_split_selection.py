@@ -124,6 +124,15 @@ class FixedSplitSelectionTests(unittest.TestCase):
                     self.assertEqual(source["train_indices"], list(range(start)))
                     self.assertEqual(source["test_indices"], list(range(start, min(start + 60, 200))))
 
+            args.selection_source = "rounds"
+            args.selection_path = root / "output" / "tree"
+            args.output_dir = root / "paired"
+            with patch("inference.tree.run_tree_once", side_effect=tree_once), patch("inference.common.save_csv"):
+                run(args)
+            for selection in args.selection_path.glob("*/round_*/selection.json"):
+                copied = args.output_dir / "tree" / selection.relative_to(args.selection_path)
+                self.assertEqual(selection.read_bytes(), copied.read_bytes())
+
     def test_syslog_counts_kpi_aliases_and_alarm_window(self):
         def segment(start, value):
             return {"start_time": start, "end_time": start + 10, "value": [value]}
