@@ -9,7 +9,7 @@ import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tempfile import mkdtemp
+from sig27_run_directory import new_run
 
 from organize_sig27 import data_files
 from replay_sig27 import read
@@ -62,7 +62,7 @@ def main():
     parser.add_argument("--previous", default="uptime_v5zzw_3q")
     args = parser.parse_args()
     previous = args.root/"runs"/args.previous
-    out = Path(mkdtemp(prefix="paired_tree_",dir=args.root/"runs"))
+    out = new_run(args.root/"runs", "paired_tree")
     print(out, flush=True)
     competition(previous, out)
     entry = Path(__file__).resolve().parents[1]/"run_tree_agent_evaluation.py"

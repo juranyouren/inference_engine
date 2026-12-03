@@ -9,7 +9,8 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tempfile import mkdtemp, TemporaryDirectory
+from tempfile import TemporaryDirectory
+from sig27_run_directory import new_run
 
 from organize_sig27 import BASELINE, data_files, indexed_payload
 from replay_sig27 import SCORES, WEEKEND, measures, read
@@ -113,7 +114,7 @@ def main():
     if not source.is_dir():
         parser.error(f"找不到 {source}，可用 --labels 指定 RCA_Labels 原目录")
     (root/"runs").mkdir(exist_ok=True)
-    run = Path(mkdtemp(dir=root/"runs", prefix="uptime_"))
+    run = new_run(root/"runs", "uptime")
     print(run, flush=True)
     dataset = make_dataset(source, root, run)
     history = root/"archive/runs"

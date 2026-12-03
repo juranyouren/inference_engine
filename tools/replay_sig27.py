@@ -12,7 +12,7 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tempfile import mkdtemp
+from sig27_run_directory import new_run
 
 from organize_sig27 import BASELINE, data_files, indexed_payload
 
@@ -157,7 +157,7 @@ def main():
         parser.error(f"{root} 缺少 SIG27/index.csv，请检查迁移或 --root")
     runs = root/"runs"
     runs.mkdir(exist_ok=True)
-    run = Path(mkdtemp(prefix="replay_20261130_",dir=runs))
+    run = new_run(runs, "replay_20261130")
     print(f"结果目录：{run}",flush=True)
     jobs = prepare(root,run)
     print(f"通过：{len(jobs)} 个任务的存档指标、测试 CSN 和真值。",flush=True)
