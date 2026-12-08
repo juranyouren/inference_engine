@@ -64,6 +64,25 @@ def compute_flash_count(flash_dict: Dict[str, Any]) -> int:
 
     return max(counts) if counts else 0
 
+def summary_flash_features(logs):
+    """Counts by event family in the aggregate log; no endpoint is inferred."""
+    brief = telemetry_dict(logs.get("syslog_brief"))
+    features = {}
+    for family, templates in (
+        ("port", (("linkDown_active(l)", "linkDown_clear(l)"), ("hwPortDown(l)", "hwPortUp(l)"))),
+        ("bgp", (("hwBgpBackwardTransition_active(l)", "hwBgpBackwardTransition_clear(l)"),
+                 ("bgpBackwardTransition_active(l)", "bgpBackwardTransition_clear(l)"))),
+    ):
+        # Different templates may describe the same event. Preserve the largest
+        # paired count instead of adding counts across templates.
+        counts = [(int(brief.get(a) or 0), int(brief.get(b) or 0)) for a, b in templates]
+        prefix = f"anomaly_logs-summary_{family}"
+        features[prefix + "_paired"] = max(min(a, b) for a, b in counts)
+        features[prefix + "_excess_down"] = max(max(a-b, 0) for a, b in counts)
+        features[prefix + "_keys_present"] = int(any(k in brief for pair in templates for k in pair))
+    return features
+
+
 def extract_anomaly_logs_features(anomaly_logs: Dict[str, Any], selection) -> Dict[str, int]:
     """
     从 semantic_labels['anomaly_logs'] 中提取特征
@@ -473,6 +492,9 @@ def extract_all_features(
     features.update(
         extract_anomaly_logs_features(anomaly_logs, selection)
     )
+
+    if selection.get("summary_flash_families"):
+        features.update(summary_flash_features(anomaly_logs))
 
     # ========= anomaly_netstreams =========
     anomaly_netstreams = semantic_labels.get("anomaly_netstreams", None)
