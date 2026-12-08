@@ -491,6 +491,15 @@ def extract_all_features(
     other_info = telemetry_dict(semantic_labels.get("other_info"))
     
 
+    if selection.get("numeric_uptime_strings"):
+        command = other_info.get("command_echo_info", {})
+        uptime = command.get("sys_running_time")
+        # RCA_Unit can encode a millisecond epoch as a JSON string.
+        if isinstance(uptime, str):
+            value = uptime.strip()
+            if len(value) == 13 and value.isascii() and value.isdigit():
+                other_info = {**other_info, "command_echo_info": {**command, "sys_running_time": int(value)}}
+
     features.update(
         extract_other_info_features(other_info, alarm_time)
     )
