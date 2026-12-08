@@ -13,7 +13,13 @@ from .invoke import ContextLengthError, _get_vllm_max_model_len, vllm_invoke
 from .io_utils import save_text
 
 
-AgentRequest = tuple[str, str, dict[str, Any]]
+@dataclass(frozen=True)
+class PromptWithSuffix:
+    instruction: str
+    suffix: str
+
+
+AgentRequest = tuple[str, str | PromptWithSuffix, dict[str, Any]]
 
 
 @dataclass
@@ -30,7 +36,10 @@ class RequestFailure:
 
 
 def render_prompt(instruction, payload):
-    return instruction + "\n\n输入 JSON\n" + json.dumps(payload, ensure_ascii=False)
+    body = "\n\n输入 JSON\n" + json.dumps(payload, ensure_ascii=False)
+    if isinstance(instruction, PromptWithSuffix):
+        return instruction.instruction + body + instruction.suffix
+    return instruction + body
 
 
 class RCAGenerator:

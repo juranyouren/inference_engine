@@ -4,9 +4,24 @@ from __future__ import annotations
 
 from .agent_runner import AgentInference, case_evidence, complete_ranking, request_stage, response_json
 from .competition_templates import load_competition_template
+from .generator import PromptWithSuffix
 from .invoke import ContextLengthError
 from .result_parser import candidate_details
 
+
+SOP_REVIEW = """你是 Verifier。先从本例 SOP 的入口执行节点判断，再根据各根因的可达路径排列候选。
+
+每到一个决策节点，依次核对节点询问的对象、指定字段、判断条件和 case 中的原始值。判定 Yes、No 或未知，并沿本例 SOP 为该结果指定的后继节点继续。No 是有明确去向的分支，可以支持后续根因。已经绕过的节点不得参与这条路径的判断。
+
+节点问“字段是否存在有效值”时，明确观测到空串或空对象表示没有有效值，判 No。输入中没有展示该字段，记为未知。
+节点问“是否发生某事件”时，明确的零次记录可以支持 No；缺少事件日志，记为未知。
+节点问“告警窗口内是否达到阈值”时，核对采样时间、单位和本例 SOP 的比较符。只能确认某一片段出现过峰值时，对窗口条件保留未知。
+
+对象、字段和时间范围必须与节点一致。设备资源状态 Running 只说明该资源字段的取值。服务器状态、设备启动时间、告警窗口内的探测可达性分别取证。
+
+排序前，对拟排第一的候选做一次反查：找到至少一条通向它的 SOP 路径，核对该路径每个已知节点的实际分支。若所有路径都与已知分支冲突，将它排在仍有可达路径的候选之后。若一条路径已经冲突，继续核查该候选是否还有其他路径。候选 Agent 的置信度和文字结论不能覆盖原始证据。其他候选缺少证据，也不能使已经冲突的路径重新成立。
+
+以上核对在内部完成。最终只输出完整的 JSON 排名数组，每个候选恰好出现一次。"""
 
 VERIFIER_PROMPT = (
     "你是 Verifier。结合 case 中的原始证据、SOP 的决策条件以及每条候选诊断的"
@@ -153,12 +168,13 @@ class CompetitionInference(AgentInference):
                         candidate_clues.setdefault(str(item.get("category", "")).strip(), {})[field] = item[field]
         if candidate_clues:
             verifier_payload["candidate_diagnostic_clues"] = candidate_clues
-        compact = self.generator.exceeds_input_budget(VERIFIER_PROMPT, verifier_payload)
+        verifier_prompt = PromptWithSuffix(SOP_REVIEW + "\n\n" + VERIFIER_PROMPT, "\n\n本案例 SOP\n" + case.sop)
+        compact = self.generator.exceeds_input_budget(verifier_prompt, verifier_payload)
         if not compact:
             result["verifier_input_mode"] = "all_branches"
             try:
                 answer, = yield from request_stage(
-                    result, "verifier", [("verifier", VERIFIER_PROMPT, verifier_payload)], final=True,
+                    result, "verifier", [("verifier", verifier_prompt, verifier_payload)], final=True,
                 )
             except ContextLengthError:
                 compact = True
@@ -180,7 +196,7 @@ class CompetitionInference(AgentInference):
                 for path, values in clues_by_path.items() for value in values
             ]
             answer, = yield from request_stage(
-                result, "verifier", [("verifier", VERIFIER_PROMPT, verifier_payload)], final=True,
+                result, "verifier", [("verifier", verifier_prompt, verifier_payload)], final=True,
             )
         result["final_result"] = answer
         ranking = response_json(answer)

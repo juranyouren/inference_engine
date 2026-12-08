@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from inference.common import get_last_processed_index, load_infer_state
 from inference.llm import llm_infer
-from llm_interfaces.competition import CompetitionInference
+from llm_interfaces.competition import CompetitionInference, SOP_REVIEW
 from llm_interfaces.cooperation import CooperationInference
 from llm_interfaces.evaluate import run as evaluate
 from llm_interfaces.merge_agent_evaluation import merge_shards
@@ -78,7 +78,7 @@ class FakeLlm:
         responses = []
         for chat in prompts:
             instruction, raw_payload = chat[0]["content"].split("\n\n输入 JSON\n", 1)
-            payload = json.loads(raw_payload)
+            payload = json.loads(raw_payload.split("\n\n本案例 SOP\n", 1)[0])
             self.requests.append((instruction, payload))
             answer = self.answer(instruction, payload)
             text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
@@ -253,6 +253,9 @@ class LlmInterfaceTests(unittest.TestCase):
             output = Path(row["output_dir"])
             self.assertTrue((output / "reasoners/candidate_01/prompt.txt").is_file())
             self.assertTrue((output / "verifier/raw_responses.txt").is_file())
+            prompt = (output/"verifier/prompt.txt").read_text(encoding="utf-8")
+            self.assertTrue(prompt.startswith(SOP_REVIEW + "\n\n"))
+            self.assertTrue(prompt.endswith("\n\n本案例 SOP\n" + label["semantic_labels"]["sop"]))
 
         self.assertEqual(row["status"], "success")
         self.assertEqual(len(engine.llm.requests), 3)
@@ -292,6 +295,9 @@ class LlmInterfaceTests(unittest.TestCase):
                 inference = CompetitionInference(engine, sampling_params_factory=fake_sampling_params)
                 with tempfile.TemporaryDirectory() as root:
                     row, = inference.infer_results([label], "场景", root)
+                    prompt = (Path(row["output_dir"])/"verifier/prompt.txt").read_text(encoding="utf-8")
+                    self.assertTrue(prompt.startswith(SOP_REVIEW + "\n\n"))
+                    self.assertTrue(prompt.endswith("\n\n本案例 SOP\n" + label["semantic_labels"]["sop"]))
                 self.assertEqual(row["status"], "success")
                 self.assertEqual(row["verifier_input_mode"], "top5_conclusions")
                 payload = engine.llm.requests[-1][1]
