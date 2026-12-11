@@ -56,3 +56,7 @@ cat "$OUT/summary.csv"
 接口 DOWN 在自动训练与测试、沿用已有 selection 时从 103 提到 123；全量重新选择后为 120，人工为 121。BGP 自动为 86，人工为 118，贡献剩余 40 条净差距中的 32 条。若后续重新开启 BGP 优化，可从 runs/Tree_BGP与接口DOWN_人工与自动输入交叉回放_20261211_161739_x4yCca 的四组逐例与分叉记录入手。BGP 全时段原始计数替换六列的实验曾改对 25、变错 21，已回退。
 
 交接时云端工作树另有历史未提交修改：llm_interfaces 下的 agent_runner、competition、cooperation、evaluate、merge_agent_evaluation、result_parser，以及 run_rca_labels_all.sh、tests/test_llm_interfaces.py 和未跟踪的 llm_interfaces/rca_unit_candidates.json。接手这部分前先核对 git status 和 diff；已验收 tree 可从上述提交独立检出。
+
+## 公司 Windows API 接续（实验分支）
+
+仅替换 Tree Selector 的推理后端；保留已验收的 Dataset新、固定切分、树训练、重排与指标。公司 API 模式见根目录 WINDOWS_COMPANY_API.md。模拟 SSE 与合成数据已通过单条和全量流程，真实评测待在公司 Windows 上运行。公司配置和标签不得提交。Competition / Cooperation 仍未接 API。

@@ -244,14 +244,21 @@ def run_tree(
 ) -> List[Dict[str, Any]]:
     engine = None
     if args.selection_source == "selector":
-        _configure_devices(args.ascend_devices)
-        from llm_inference.selector_refiner import LLMEngine
+        if getattr(args, "selector_backend", "vllm") == "company-api":
+            from inference.company_api import CompanySelectorAPI
+            engine = CompanySelectorAPI(
+                args.opencode_config, args.provider, args.company_model,
+                allow_private_http=args.allow_private_http,
+            )
+        else:
+            _configure_devices(args.ascend_devices)
+            from llm_inference.selector_refiner import LLMEngine
 
-        engine = LLMEngine.get_instance(
-            model_path=args.model_path,
-            gpu_memory_utilization=args.gpu_memory_utilization,
-            max_model_len=args.max_model_len,
-        )
+            engine = LLMEngine.get_instance(
+                model_path=args.model_path,
+                gpu_memory_utilization=args.gpu_memory_utilization,
+                max_model_len=args.max_model_len,
+            )
 
     rows = []
     category_results = {}
@@ -399,6 +406,9 @@ def run_agents(
 
 
 def run(args: argparse.Namespace) -> Dict[str, Any]:
+    backend = getattr(args, "selector_backend", "vllm")
+    if backend == "company-api" and (args.mode != "tree" or args.selection_source != "selector"):
+        raise ValueError("company-api requires --mode tree --selection-source selector")
     scenarios = _discover_datasets(args.dataset_root.resolve())
     split_info = {}
     for scenario in scenarios:
@@ -419,6 +429,8 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
         "test_count": args.test_count,
         "tree_block_size": args.tree_block_size if args.selection_source != "file" else None,
         "selection_source": args.selection_source,
+        "selector_backend": backend,
+        "selector_model": args.company_model if backend == "company-api" else None,
         "selection_path": (
             str(args.selection_path.resolve())
             if args.selection_path else None
@@ -466,6 +478,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="默认 selector 每次重新生成 Tree 特征配置，file 读取已有配置")
     parser.add_argument("--selection-path", type=Path,
                         help="selection-source=file 时的 selection.json 或包含各类配置的目录")
+    parser.add_argument("--selector-backend", choices=("vllm", "company-api"), default="vllm")
+    parser.add_argument("--opencode-config", type=Path,
+                        default=Path.home()/".config"/"opencode"/"opencode.jsonc")
+    parser.add_argument("--provider", default="myllm")
+    parser.add_argument("--company-model", default="maas-glm-5.1-zhipu")
+    parser.add_argument("--allow-private-http", action="store_true")
     parser.add_argument("--model-path", default=config.MODEL_PATH)
     parser.add_argument("--cooperation-template", type=Path, help="合作型语义标签字段模板")
     parser.add_argument("--tree-template-dir", type=Path, help="使用该目录中的旧类别模板和 Selector prompt")

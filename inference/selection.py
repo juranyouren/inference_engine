@@ -309,7 +309,7 @@ def generate_selection_by_selector(
     try:
         selection = build_selection_from_selector(selector_result)
     except ValueError:
-        if catalog is None:
+        if catalog is None or hasattr(engine, "selector_samples"):
             raise
         print("[Selector] 无可解析的配置，按训练字段目录生成 selection")
         selection = build_selection_from_selector({"log": ["template_occur_count"], "kpi": {}})

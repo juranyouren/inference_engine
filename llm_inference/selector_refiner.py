@@ -78,7 +78,7 @@ class LLMEngine:
 class RCARole:
     def __init__(self, llm_engine: LLMEngine, role: str):
         self.engine = llm_engine
-        self.llm = llm_engine.llm
+        self.llm = getattr(llm_engine, 'llm', None)
         self.role = role
         if role not in ROLE_PROMPTS:
             raise KeyError(f"ROLE_PROMPTS 中找不到 role={role}")
@@ -149,7 +149,6 @@ class RCARole:
 
 class Selector(RCARole):
     def select(self, case_list: List[Dict[str, Any]], output_dir: str, batch: int = 1):
-        from vllm import SamplingParams
         import config
 
         max_tokens = getattr(config, "SELECTOR_REFINER_MAX_OUTPUT_TOKENS", 4096)
@@ -167,17 +166,23 @@ class Selector(RCARole):
                 root_cause_candidates=json.dumps(case.get("root_cause_candidates", []), ensure_ascii=False, indent=2),
             ))
 
-        inputs = self._fit_inputs(inputs, output_dir, max_tokens)
-        responses = vllm_invoke(
-            self.llm,
-            inputs=inputs,
-            sampling_params=SamplingParams(temperature=0.8, top_p=0.9, max_tokens=max_tokens, n=2),
-            batch_size=batch,
-            prompt_output_paths=[
-                os.path.join(output_dir, f"prompt_{idx}.txt")
-                for idx in range(len(inputs))
-            ],
-        )
+        if hasattr(self.engine, "selector_samples"):
+            # Keep the training prompt intact; do not use an unrelated local tokenizer.
+            os.makedirs(output_dir, exist_ok=True)
+            responses = [self.engine.selector_samples(prompt, max_tokens) for prompt in inputs]
+        else:
+            from vllm import SamplingParams
+            inputs = self._fit_inputs(inputs, output_dir, max_tokens)
+            responses = vllm_invoke(
+                self.llm,
+                inputs=inputs,
+                sampling_params=SamplingParams(temperature=0.8, top_p=0.9, max_tokens=max_tokens, n=2),
+                batch_size=batch,
+                prompt_output_paths=[
+                    os.path.join(output_dir, f"prompt_{idx}.txt")
+                    for idx in range(len(inputs))
+                ],
+            )
 
         records = []
         for resp in responses:
