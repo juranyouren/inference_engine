@@ -7,6 +7,7 @@ import traceback
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import config
+from inference import tree_snapshot
 from inference.common import (
     IndexedCaseReader,
     advance_checkpoint,
@@ -65,6 +66,14 @@ def extract_features_for_cases(
             case_data.get("alarm_time"),
         )
 
+        if case_data.get("_sig27_profile"):
+            peak = case_data.get("sig27_evidence", {}).get("window_peak_pct")
+            key = tree_snapshot.PEAK_FEATURE
+            if peak is not None and key in names:
+                import math
+                values = list(values)
+                features_dict[key] = values[names.index(key)] = math.log1p(peak)
+
         if feature_names is None:
             feature_names = names
         elif names != feature_names:
@@ -106,6 +115,7 @@ def extract_labels(
 def train_tree_model(
     train_cases: List[Dict[str, Any]],
     selection: Dict[str, Any],
+    max_depth=None,
 ):
     np, _LabelEncoder, DecisionTreeClassifier, _export_text = (
         _load_tree_dependencies()
@@ -117,7 +127,7 @@ def train_tree_model(
     y_train, label_encoder = extract_labels(train_cases)
 
     clf = DecisionTreeClassifier(
-        max_depth=getattr(config, "MAX_DEPTH", 3),
+        max_depth=max_depth if max_depth is not None else getattr(config, "MAX_DEPTH", 3),
         min_samples_leaf=getattr(config, "MIN_SAMPLES_LEAF", 10),
         random_state=getattr(config, "RANDOM_STATE", 42),
     )
@@ -286,10 +296,14 @@ def run_tree_once(
     scenario_name = scenario["name"]
     alarm_type = scenario["alarm_type"]
 
-    clf, feature_names, label_encoder = train_tree_model(
-        train_cases,
-        selection,
-    )
+    profile = scenario.get("sig27_profile", False)
+    depth = getattr(config, "MAX_DEPTH", 3)
+    if profile:
+        train_cases = [dict(c, _sig27_profile=True) for c in train_cases]
+        infer_cases = [dict(c, _sig27_profile=True) for c in infer_cases]
+        if alarm_type == tree_snapshot.INTERFACE:
+            depth = 4
+    clf, feature_names, label_encoder = train_tree_model(train_cases, selection, depth)
 
     tree_rule_path = save_tree_rules(
         clf,
@@ -308,6 +322,18 @@ def run_tree_once(
         label_encoder,
         selection,
     )
+
+    if profile:
+        supported = tree_snapshot.supported_status(alarm_type, train_cases)
+        for case, row in zip(infer_cases, results):
+            original = row["pred_rc"]
+            ranking = tree_snapshot.rerank(alarm_type, case, original, supported)
+            row["tree_ranking"] = original
+            row["pred_rc"] = ranking
+            row["pred_top1_rc"] = ranking[0]
+            truth = row["groundtruth"]
+            row["rank"] = ranking.index(truth) + 1 if truth in ranking else None
+            row["is_correct"] = ranking[0] == truth if truth else None
 
     labeled = [
         item for item in results
@@ -330,7 +356,8 @@ def run_tree_once(
             "train_indices": train_indices,
             "infer_indices": infer_indices,
             "tree_rule_path": tree_rule_path,
-            "max_depth": getattr(config, "MAX_DEPTH", 3),
+            "max_depth": depth,
+            "sig27_profile": profile,
             "min_samples_leaf": getattr(
                 config,
                 "MIN_SAMPLES_LEAF",

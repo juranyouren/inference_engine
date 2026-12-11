@@ -438,6 +438,8 @@ def load_alarm_data(case_file_path: str, label_file_path: str, alarm_type: str) 
         "root_cause": _get_root_cause(label_data),
     }
 
+    if "sig27_evidence" in label_data:
+        alarm_data["sig27_evidence"] = label_data["sig27_evidence"]
     return alarm_data
 
 

@@ -197,6 +197,8 @@ def _run_tree_stage(scenario, args, engine, selection_root, train_indices,
                     test_indices, reader, stage_dir, tag):
     from inference.tree import run_tree_once
 
+    if getattr(args, "sig27_profile", False):
+        scenario = dict(scenario, sig27_profile=True)
     train_cases = reader.load_cases(train_indices)
     catalog = training_feature_catalog(train_cases)
     if args.selection_source == "selector":
@@ -457,6 +459,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", type=Path, default=Path("res/separate_evaluation"))
     parser.add_argument("--train-count", type=int, default=50)
     parser.add_argument("--test-count", type=int, default=150)
+    parser.add_argument("--sig27-profile", action="store_true", help="使用 SIG27 已有候选重排和接口 DOWN 深度 4")
     parser.add_argument("--tree-block-size", type=int, default=50,
                         help="Selector 每轮预测条数，默认 50；轮末样本加入下一轮训练集")
     parser.add_argument("--selection-source", choices=("selector", "file", "rounds"), default="selector",
