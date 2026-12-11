@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -79,6 +80,36 @@ def enrich(cat, obj, source, peak):
         obj["sig27_evidence"]["window_peak_pct"] = peak
 
 
+def training_flash_keys(manual):
+    keys = set()
+    for index, path in manual.values():
+        if index < 50:
+            logs = read(path)["semantic_labels"].get("anomaly_logs") or {}
+            flash = logs.get("local_flash")
+            if isinstance(flash, dict):
+                keys.update(flash)
+    if not keys:
+        raise ValueError("接口 DOWN 首轮训练输入缺少 local_flash 键名")
+    return sorted(keys)
+
+
+def rebuild_flash(label, raw, keys):
+    local = (raw.get("log") or {}).get("local")
+    lines = local.get("logContent") if isinstance(local, dict) else None
+    counts = Counter()
+    for row in lines if isinstance(lines, list) else []:
+        brief = row.get("syslog_brief") if isinstance(row, dict) else None
+        if isinstance(brief, str) and brief.strip():
+            counts[brief.strip()] += 1
+    if not counts:
+        return False
+    sem = label["semantic_labels"]
+    if sem.get("anomaly_logs") is None:
+        sem["anomaly_logs"] = {}
+    sem["anomaly_logs"]["local_flash"] = {key: counts[key] for key in keys}
+    return True
+
+
 def prepare(root, out, categories):
     base = root/"runs/uptime_v5zzw_3q/inputs/tree"
     for cat in categories:
@@ -91,6 +122,7 @@ def prepare(root, out, categories):
             {k: v[0] for k, v in files.items()} != identity for files in (dataset, manual, raw, auto)
         ):
             raise ValueError(f"{cat}: 索引或 CSN 不一致")
+        flash_keys = training_flash_keys(manual) if cat == INTERFACE else []
         count = 0
         for csn, (_, path) in scored.items():
             obj = read(path)
@@ -121,8 +153,10 @@ def prepare(root, out, categories):
                 label["sig27_evidence"] = dict(evidence)
                 save(out/"inputs"/name/cat/path.name, label)
             enrich(cat, obj, read(auto[csn][1]), peak)
+            if cat == INTERFACE:
+                count += rebuild_flash(obj, read(raw[csn][1])["raw_data"], flash_keys)
             save(out/"inputs/Dataset新"/cat/path.name, obj)
-        if cat in (BANDWIDTH, OFFLINE):
+        if cat in (INTERFACE, BANDWIDTH, OFFLINE):
             print(cat, "有效原始证据", count, "/200", flush=True)
             if not count:
                 raise ValueError(f"{cat}: 原始证据未解析")
@@ -136,7 +170,7 @@ def main():
     cats = sorted(p.name for p in (root/"Dataset").iterdir() if p.is_dir())
     if len(cats) != 4:
         parser.error(f"预期四个场景，实际 {cats}")
-    out = new_run(root/"runs", "Tree_三数据集_LLM自选_已有候选重排")
+    out = new_run(root/"runs", "Tree_三数据集_LLM自选_接口闪断全量验收")
     print(out, flush=True)
     prepare(root, out, cats)
     entry = Path(__file__).resolve().parents[1]/"run_tree_agent_evaluation.py"
@@ -172,6 +206,10 @@ def main():
         writer.writeheader()
         writer.writerows(rows)
     print(out/"summary.csv", flush=True)
+    measured = [r for r in rows if r["dataset"] == "Dataset新" and r["category"] in cats]
+    hits = sum(round(r["top1"] * r["evaluated_count"]) for r in measured)
+    print(f"Dataset新 全量 Top-1：{hits}/600 = {hits/600:.2%}；"
+          f"75% 目标：{'达到' if hits >= 450 else '未达到'}", flush=True)
 
 
 if __name__ == "__main__":
