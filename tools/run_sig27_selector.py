@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from inference.tree_snapshot import BANDWIDTH, BGP, INTERFACE, OFFLINE
+from rule_inferencer.feature_schema import FLASH_EVENTS
 from organize_sig27 import data_files
 from run_uptime_dataset import read, save
 from sig27_run_directory import new_run
@@ -123,6 +124,8 @@ def prepare(root, out, categories):
         ):
             raise ValueError(f"{cat}: 索引或 CSN 不一致")
         flash_keys = training_flash_keys(manual) if cat == INTERFACE else []
+        if cat == BGP:
+            flash_keys = sorted(FLASH_EVENTS)
         count = 0
         for csn, (_, path) in scored.items():
             obj = read(path)
@@ -153,10 +156,10 @@ def prepare(root, out, categories):
                 label["sig27_evidence"] = dict(evidence)
                 save(out/"inputs"/name/cat/path.name, label)
             enrich(cat, obj, read(auto[csn][1]), peak)
-            if cat == INTERFACE:
+            if flash_keys:
                 count += rebuild_flash(obj, read(raw[csn][1])["raw_data"], flash_keys)
             save(out/"inputs/Dataset新"/cat/path.name, obj)
-        if cat in (INTERFACE, BANDWIDTH, OFFLINE):
+        if cat in (BGP, INTERFACE, BANDWIDTH, OFFLINE):
             print(cat, "有效原始证据", count, "/200", flush=True)
             if not count:
                 raise ValueError(f"{cat}: 原始证据未解析")
@@ -170,7 +173,7 @@ def main():
     cats = sorted(p.name for p in (root/"Dataset").iterdir() if p.is_dir())
     if len(cats) != 4:
         parser.error(f"预期四个场景，实际 {cats}")
-    out = new_run(root/"runs", "Tree_三数据集_LLM自选_接口闪断全量验收")
+    out = new_run(root/"runs", "Tree_三数据集_LLM自选_BGP闪断D2全量验收")
     print(out, flush=True)
     prepare(root, out, cats)
     entry = Path(__file__).resolve().parents[1]/"run_tree_agent_evaluation.py"
@@ -185,6 +188,8 @@ def main():
             cmd = [sys.executable, "-u", str(entry), "--mode", "tree", "--selection-source", "selector",
                    "--sig27-profile", "--import-top-level-sop", "--ascend-devices", cards,
                    "--dataset-root", str(out/"inputs"/dataset/cat), "--output-dir", str(dest)]
+            if dataset == "Dataset新" and cat == BGP:
+                cmd.append("--complete-bgp-flash")
             with (dest/"run.log").open("w") as log:
                 subprocess.run(cmd, cwd=entry.parent, stdout=log, stderr=subprocess.STDOUT, check=True,
                                env={**os.environ, "ASCEND_RT_VISIBLE_DEVICES":cards, "VLLM_WORKER_MULTIPROC_METHOD":"spawn"})
@@ -209,7 +214,7 @@ def main():
     measured = [r for r in rows if r["dataset"] == "Dataset新" and r["category"] in cats]
     hits = sum(round(r["top1"] * r["evaluated_count"]) for r in measured)
     print(f"Dataset新 全量 Top-1：{hits}/600 = {hits/600:.2%}；"
-          f"75% 目标：{'达到' if hits >= 450 else '未达到'}", flush=True)
+          f"80% 目标：{'达到' if hits >= 480 else '未达到'}", flush=True)
 
 
 if __name__ == "__main__":

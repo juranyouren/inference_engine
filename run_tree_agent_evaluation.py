@@ -196,6 +196,8 @@ def legacy_tree_template(alarm_type, template_dir):
 def _run_tree_stage(scenario, args, engine, selection_root, train_indices,
                     test_indices, reader, stage_dir, tag):
     from inference.tree import run_tree_once
+    from inference.tree_snapshot import BGP
+    from rule_inferencer.feature_schema import FLASH_EVENTS
 
     if getattr(args, "sig27_profile", False):
         scenario = dict(scenario, sig27_profile=True)
@@ -209,6 +211,13 @@ def _run_tree_stage(scenario, args, engine, selection_root, train_indices,
             scenario, str(stage_dir), engine=engine, template=template, catalog=catalog,
             training_prompt=not legacy,
         )
+        if getattr(args, "complete_bgp_flash", False) and scenario["alarm_type"] == BGP:
+            save_json(selection, str(stage_dir / "selection_before_completion.json"))
+            logs = list(selection["log"])
+            for key in (*sorted(FLASH_EVENTS), "flash_count"):
+                if key not in logs:
+                    logs.append(key)
+            selection = {**selection, "log": logs}
         save_json({
             "train_indices": train_indices, "test_indices": test_indices,
             "feature_catalog": catalog,
@@ -459,6 +468,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", type=Path, default=Path("res/separate_evaluation"))
     parser.add_argument("--train-count", type=int, default=50)
     parser.add_argument("--test-count", type=int, default=150)
+    parser.add_argument("--complete-bgp-flash", action="store_true", help="补齐 BGP Selector 输出的九类闪断事件和 flash_count")
     parser.add_argument("--sig27-profile", action="store_true", help="使用 SIG27 已有候选重排和接口 DOWN 深度 4")
     parser.add_argument("--tree-block-size", type=int, default=50,
                         help="Selector 每轮预测条数，默认 50；轮末样本加入下一轮训练集")
