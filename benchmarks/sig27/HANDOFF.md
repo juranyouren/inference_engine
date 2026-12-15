@@ -57,3 +57,9 @@ cat "$OUT/summary.csv"
 接口 DOWN 在自动训练与测试、沿用已有 selection 时从 103 提到 123；全量重新选择后为 120，人工为 121。D2 将 BGP 从 86 提到 112，人工为 118。四场景相对人工的 Top‑1 命中差依次为 BGP −6、带宽 −9、接口 −1、掉线 +2。若后续重新开启 BGP 优化，可从 runs/Tree_BGP与接口DOWN_人工与自动输入交叉回放_20261211_161739_x4yCca 的四组逐例与分叉记录入手。BGP 全时段原始计数替换六列的实验曾改对 25、变错 21，已回退。
 
 交接时云端工作树另有历史未提交修改：llm_interfaces 下的 agent_runner、competition、cooperation、evaluate、merge_agent_evaluation、result_parser，以及 run_rca_labels_all.sh、tests/test_llm_interfaces.py 和未跟踪的 llm_interfaces/rca_unit_candidates.json。接手这部分前先核对 git status 和 diff；已验收 tree 可从上述提交独立检出。
+
+## D2 封板后的两种 Agent 验收
+
+Tree 冻结在 475285a，三数据集报告由服务器保存。运行 tools/run_sig27_agents.py 可重新生成输入、核对 Dataset新 的 800 份标签、运行 competition 和 cooperation 各 600 条。使用 --tree-run 指定 D2 目录，默认从最近启动指针读取。--prepare-only 可单独完成数据处理和校验。
+
+competition 用本次代码，cooperation 复用 SIG27/archive/runs 中的第二轮 worker、字段注释及首轮定义。两者将 D2 额外证据映射到语义字段，掉线测试窗口按 CSN 从历史输入补齐。cooperation 使用其存档候选描述并移除 SOP。每个场景独占两张卡，先竞争再合作。输出 manifest.json、逐例 traces、run.log、summary.csv。汇总中的 tree 来自 D2 全量报告。仅在驱动输出完成、八组报告全部核验后采用新表，核对每组失败数。新 Agent 分数待 bjascend 回传。
